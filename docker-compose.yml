@@ -1,57 +1,99 @@
 services:
-  minecraft-paper:
-    image: itzg/minecraft-server
-    container_name: minecraft-paper
-    ports:
-      - "25575:25575"
-    environment:
-      EULA: "TRUE"
-      TYPE: "PAPER"
-      VERSION: "26.2"
-      MEMORY: "4G"
-      VIEW_DISTANCE: "16"
-      SERVER_NAME: "Miami"
-      DIFFICULTY: "hard"
-      ONLINE_MODE: "FALSE"
-      SKIP_DOWNLOAD: "TRUE"
-      SERVER_PORT: "25575"
-      ENABLE_RCON: "FALSE"
-    volumes:
-      - ./minecraft_data:/data
+  warp-proxy:
+    image: ghcr.io/mon-ius/docker-warp-socks:v8
+    container_name: home-warp-proxy
     restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    healthcheck:
+      test: ["CMD-SHELL", "curl -4 -fsS --max-time 5 --proxy socks5h://127.0.0.1:9091 https://www.cloudflare.com/cdn-cgi/trace >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  paper-bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: home-paper-bootstrap
+    restart: "no"
+    user: "1000:1000"
+    depends_on:
+      warp-proxy:
+        condition: service_healthy
+    environment:
+      MC_VERSION: "26.3"
+      PROXY_URL: "socks5h://warp-proxy:9091"
+      FORCE_DOWNLOAD: "false"
+    volumes:
+      - ./data:/data
+
+  mc:
+    image: itzg/minecraft-server:latest
+    container_name: "home"
     tty: true
     stdin_open: true
-
-  websockify:
-    image: jwnmulder/websockify:latest
-    container_name: minecraft-websockify
-    # Listens on 8080 and forwards to the Minecraft container's internal port
-    command: 8080 minecraft-paper:25575
     restart: unless-stopped
     depends_on:
-      - minecraft-paper
-
-  nginx:
-    image: nginx:latest
-    container_name: minecraft-nginx
+      paper-bootstrap:
+        condition: service_completed_successfully
     ports:
-      # Standard HTTP port exposed for the Websocket tunnel
-      - "80:80"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-    restart: unless-stopped
-    depends_on:
-      - websockify
-
-  # --- Voice Server ---
-  mumble-server:
-    image: mumblevoip/mumble-server:latest
-    container_name: mumble-server
-    restart: unless-stopped
-    ports:
-      - "64738:64738/tcp"
-      - "64738:64738/udp"
+      - "25565:25565"
+      # - "25575:25575"  # Uncomment if you want RCON from outside the container
     environment:
-      - MUMBLE_SUPERUSER_PASSWORD=${MUMBLE_SUPERUSER_PASSWORD}
+      EULA: "TRUE"
+      TYPE: "CUSTOM"
+      CUSTOM_SERVER: "/data/paper.jar"
+      VERSION: "26.3"
+      OVERRIDE_SERVER_PROPERTIES: "true"
+
+      # --- Memory & JVM ---
+      MEMORY: "6144M"
+      # USE_AIKAR_FLAGS: "true"  # Avoid combining with MeowIce flags; MeowIce supersedes Aikar for modern Java (Java 25)
+      USE_MEOWICE_FLAGS: "true"
+      JVM_OPTS: "-DsocksProxyHost=warp-proxy -DsocksProxyPort=9091 -DsocksProxyVersion=5"
+      PROXY: "warp-proxy:9091"
+      PROXY_NON_PROXY_HOSTS: "localhost|127.0.0.1|warp-proxy"
+      HTTP_PROXY: "http://warp-proxy:9091"
+      HTTPS_PROXY: "http://warp-proxy:9091"
+      NO_PROXY: "localhost,127.0.0.1,warp-proxy"
+
+      # --- Server load reducers ---
+      VIEW_DISTANCE: "16"
+      SIMULATION_DISTANCE: "16"
+      MAX_PLAYERS: "20"
+
+      # --- Optional management & logging ---
+      ENABLE_RCON: "true"
+      RCON_PASSWORD: "change-me"
+      RCON_PORT: "25575"
+      MANAGEMENT_SERVER_ENABLED: "false"
+      ENABLE_ROLLING_LOGS: "true"
+      LOG_TIMESTAMP: "true"
+      TZ: "Asia/Kolkata"
+
+      # --- World & identity ---
+      LEVEL: "home"
+      MOTD: "forever?"
+      ICON: "https://files.catbox.moe/ryoaz0.jpeg"
+      DIFFICULTY: "3"
+      MODE: "survival"
+      FORCE_GAMEMODE: "true"
+      ONLINE_MODE: "false"
+      ENFORCE_SECURE_PROFILE: "false"
+      ANNOUNCE_PLAYER_ACHIEVEMENTS: "true"
+      REGION_FILE_COMPRESSION: "lz4"
+
+      # --- Packs & tweaks ---
+      VANILLATWEAKS_SHARECODE: "Vk8ZjO,iXpC63"
+      RESOURCE_PACK: "https://files.catbox.moe/yg0ajv.zip"
+      RESOURCE_PACK_ID: "1517f191-24ef-4df9-b8ac-ef28f368763a"
+      RESOURCE_PACK_SHA1: "38b5dd2b770c181670bd4fda93525fdd77e4d679"
+      RESOURCE_PACK_ENFORCE: "false"
+
+      UID: "1000"
+      GID: "1000"
     volumes:
-      - ./mumble_data:/data
+      - ./data:/data
+    mem_limit: 8g               # ~25% above the 6G heap for non-heap JVM overhead
