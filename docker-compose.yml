@@ -29,12 +29,28 @@ services:
     volumes:
       - ./data:/data
 
+  resource-pack:
+    image: nginx:alpine
+    container_name: home-resource-pack
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    volumes:
+      - ./packs/resourcepacks:/usr/share/nginx/html:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/resourcepack.zip"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   mc:
     image: itzg/minecraft-server:latest
     container_name: "home"
     tty: true
     stdin_open: true
-    restart: unless-stopped
+    restart: on-failure
+    stop_grace_period: 65s
     depends_on:
       paper-bootstrap:
         condition: service_completed_successfully
@@ -44,6 +60,7 @@ services:
     environment:
       EULA: "TRUE"
       TYPE: "CUSTOM"
+      SEED: "blue"
       CUSTOM_SERVER: "/data/paper.jar"
       VERSION: "26.3"
       OVERRIDE_SERVER_PROPERTIES: "true"
@@ -53,11 +70,7 @@ services:
       # USE_AIKAR_FLAGS: "true"  # Avoid combining with MeowIce flags; MeowIce supersedes Aikar for modern Java (Java 25)
       USE_MEOWICE_FLAGS: "true"
       JVM_OPTS: "-DsocksProxyHost=warp-proxy -DsocksProxyPort=9091 -DsocksProxyVersion=5"
-      PROXY: "warp-proxy:9091"
-      PROXY_NON_PROXY_HOSTS: "localhost|127.0.0.1|warp-proxy"
-      HTTP_PROXY: "http://warp-proxy:9091"
-      HTTPS_PROXY: "http://warp-proxy:9091"
-      NO_PROXY: "localhost,127.0.0.1,warp-proxy"
+      MC_IMAGE_HELPER_OPTS: "-DsocksProxyHost=warp-proxy -DsocksProxyPort=9091 -DsocksProxyVersion=5"
 
       # --- Server load reducers ---
       VIEW_DISTANCE: "16"
@@ -72,11 +85,11 @@ services:
       ENABLE_ROLLING_LOGS: "true"
       LOG_TIMESTAMP: "true"
       TZ: "Asia/Kolkata"
+      STOP_DURATION: "60"
 
       # --- World & identity ---
       LEVEL: "home"
       MOTD: "forever?"
-      ICON: "https://files.catbox.moe/ryoaz0.jpeg"
       DIFFICULTY: "3"
       MODE: "survival"
       FORCE_GAMEMODE: "true"
@@ -86,14 +99,17 @@ services:
       REGION_FILE_COMPRESSION: "lz4"
 
       # --- Packs & tweaks ---
-      VANILLATWEAKS_SHARECODE: "Vk8ZjO,iXpC63"
-      RESOURCE_PACK: "https://files.catbox.moe/yg0ajv.zip"
-      RESOURCE_PACK_ID: "1517f191-24ef-4df9-b8ac-ef28f368763a"
-      RESOURCE_PACK_SHA1: "38b5dd2b770c181670bd4fda93525fdd77e4d679"
+      DATAPACKS: "/packs/datapacks"
+      REMOVE_OLD_DATAPACKS: "true"
+      # Replace localhost with your LAN/public IP or domain (or set RESOURCE_PACK_URL in .env) for remote players
+      RESOURCE_PACK: "${RESOURCE_PACK_URL:-http://localhost:8081/resourcepack.zip}"
+      RESOURCE_PACK_ID: "11abb873-ff1b-4959-a264-803589845be8"
+      RESOURCE_PACK_SHA1: "e0273dc4a25b071356783c117b349a5a0cd06243"
       RESOURCE_PACK_ENFORCE: "false"
 
       UID: "1000"
       GID: "1000"
     volumes:
       - ./data:/data
+      - ./packs/datapacks:/packs/datapacks:ro
     mem_limit: 8g               # ~25% above the 6G heap for non-heap JVM overhead
