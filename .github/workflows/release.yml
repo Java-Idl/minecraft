@@ -1,0 +1,113 @@
+name: Release Docker Image
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v26.3)"
+        required: true
+        default: "v26.3"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          OWNER_LC="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ghcr_image=ghcr.io/${OWNER_LC}/minecraft-home" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, push, and export archive
+        id: build
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          GHCR_IMG="${{ steps.meta.outputs.ghcr_image }}"
+          VER="${{ steps.meta.outputs.version }}"
+          TAGS=(-t "${GHCR_IMG}:${VER}" -t "${GHCR_IMG}:latest")
+
+          if [[ -n "${DOCKERHUB_USERNAME}" && -n "${DOCKERHUB_TOKEN}" ]]; then
+            echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
+            DH_IMG="${DOCKERHUB_USERNAME}/minecraft-home"
+            TAGS+=(-t "${DH_IMG}:${VER}" -t "${DH_IMG}:latest")
+          fi
+
+          docker buildx build \
+            --file Dockerfile.standalone \
+            "${TAGS[@]}" \
+            --push \
+            .
+
+          docker pull "${GHCR_IMG}:${VER}"
+          ARCHIVE="minecraft-home-${VER}-docker-image.tar.gz"
+          docker save "${GHCR_IMG}:${VER}" | gzip -6 > "${ARCHIVE}"
+          sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          GHCR_IMG="${{ steps.meta.outputs.ghcr_image }}"
+          ARCHIVE="${{ steps.build.outputs.archive }}"
+
+          {
+            echo "Standalone Paper 26.3 survival server image (Vanilla Tweaks bundled, random seed by default or \`-e SEED=...\`, built-in resource pack server on port \`8081\`)."
+            echo ""
+            echo "### Pull from Registry"
+            echo '```bash'
+            echo "docker pull ${GHCR_IMG}:${VER}"
+            echo "docker pull galahanorg/minecraft-home:26.3"
+            echo '```'
+            echo ""
+            echo "### Offline Archive"
+            echo '```bash'
+            echo "docker load -i ${ARCHIVE}"
+            echo '```'
+            echo ""
+            echo "See \`README.md\` for run options and ZeroTier multiplayer setup."
+          } > release-notes.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" --clobber
+            gh release edit "${TAG}" --notes-file release-notes.md
+          else
+            gh release create "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" \
+              --target "${GITHUB_SHA}" \
+              --title "${TAG}" \
+              --notes-file release-notes.md
+          fi

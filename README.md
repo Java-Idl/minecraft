@@ -9,6 +9,7 @@ A self-contained Paper `26.3` survival server with Vanilla Tweaks already baked 
 - **World Seed:** Random by default on first start, or configurable via `-e SEED=...`
 
 Docker Hub image: `galahanorg/minecraft-home:latest` (also tagged `galahanorg/minecraft-home:26.3`)
+GitHub Container Registry: `ghcr.io/java-idl/minecraft-home:latest` (or download the `.tar.gz` image archive from GitHub Releases)
 
 ---
 
@@ -144,4 +145,13 @@ Use `.\console.ps1` (or `.\console.ps1 -Rcon` / `.\console.ps1 -Logs`) to manage
 
 ```powershell
 docker build -f Dockerfile.standalone -t galahanorg/minecraft-home:26.3 -t galahanorg/minecraft-home:latest .
+```
+
+## GitHub Releases (Actions)
+
+`.github/workflows/release.yml` automatically builds `Dockerfile.standalone`, pushes to GHCR (`ghcr.io/java-idl/minecraft-home`), and attaches `minecraft-home-<version>-docker-image.tar.gz` + `.sha256` to a GitHub Release whenever a `v*` tag is pushed (or via **Actions -> Release Docker Image -> Run workflow**).
+
+To load a downloaded release archive offline:
+```powershell
+docker load -i minecraft-home-26.3-docker-image.tar.gz
 ```
