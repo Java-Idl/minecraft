@@ -1,0 +1,53 @@
+FROM itzg/minecraft-server:latest
+
+ARG MC_VERSION=26.3
+
+# Download Paper 26.3 with SHA-256 verification and pre-patch Mojang server jar
+RUN set -eu; \
+    mkdir -p /opt/paper; \
+    BUILDS_JSON="$(curl -fsSL -A 'minecraft-home-image/1.0' "https://fill.papermc.io/v3/projects/paper/versions/${MC_VERSION}/builds")"; \
+    BUILD_INFO="$(printf '%s' "$BUILDS_JSON" | jq -c 'sort_by(.id) | (map(select(.channel == "STABLE")) | last) // last')"; \
+    EXPECTED_SHA256="$(printf '%s' "$BUILD_INFO" | jq -r '.downloads["server:default"].checksums.sha256')"; \
+    DOWNLOAD_URL="$(printf '%s' "$BUILD_INFO" | jq -r '.downloads["server:default"].url')"; \
+    curl -fsSL -A 'minecraft-home-image/1.0' -o /opt/paper/paper.jar "$DOWNLOAD_URL"; \
+    printf '%s  %s\n' "$EXPECTED_SHA256" /opt/paper/paper.jar | sha256sum -c -; \
+    cd /opt/paper; \
+    java -Dpaperclip.patchonly=true -jar /opt/paper/paper.jar; \
+    chmod -R a+rX /opt/paper
+
+# Bundle pre-downloaded Vanilla Tweaks datapacks, crafting tweaks, and resource pack
+COPY packs/ /opt/packs/
+RUN chmod -R a+rX /opt/packs
+
+COPY standalone/resourcepack_server.py /usr/local/bin/resourcepack_server.py
+COPY standalone/entrypoint.sh /usr/local/bin/standalone-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/standalone-entrypoint.sh /usr/local/bin/resourcepack_server.py && \
+    chmod +x /usr/local/bin/standalone-entrypoint.sh /usr/local/bin/resourcepack_server.py
+
+ENV TYPE="CUSTOM" \
+    CUSTOM_SERVER="/data/paper.jar" \
+    VERSION="26.3" \
+    OVERRIDE_SERVER_PROPERTIES="true" \
+    MEMORY="4G" \
+    USE_MEOWICE_FLAGS="true" \
+    LEVEL="home" \
+    MOTD="Paper 26.3 Survival Server" \
+    DIFFICULTY="hard" \
+    MODE="survival" \
+    FORCE_GAMEMODE="true" \
+    ONLINE_MODE="true" \
+    ANNOUNCE_PLAYER_ACHIEVEMENTS="true" \
+    REGION_FILE_COMPRESSION="lz4" \
+    STOP_DURATION="60" \
+    DATAPACKS="/opt/packs/datapacks" \
+    REMOVE_OLD_DATAPACKS="true" \
+    RESOURCE_PACK_SERVER_ENABLED="true" \
+    RESOURCE_PACK_PORT="8081" \
+    RESOURCE_PACK_ID="11abb873-ff1b-4959-a264-803589845be8" \
+    RESOURCE_PACK_SHA1="e0273dc4a25b071356783c117b349a5a0cd06243" \
+    RESOURCE_PACK_ENFORCE="false"
+
+EXPOSE 25565 8081
+STOPSIGNAL SIGTERM
+
+ENTRYPOINT ["/usr/local/bin/standalone-entrypoint.sh"]
